@@ -172,20 +172,41 @@ Remember: You are the INTERVIEWER asking the question, NOT providing the solutio
         
         result = self.client.generate(prompt, self.system_prompt)
         
-        # Post-process to ensure only question is returned
+        # Enhanced post-processing to ensure only question is returned
         # Remove any solution content that might have been generated
         lines = result.split('\n')
         question_lines = []
+        solution_keywords = [
+            'solution:', 'approach:', 'architecture:', 'components:', 'here\'s how', 
+            'you could', 'one way', 'to implement', 'design pattern', 'use case',
+            'technology stack', 'database', 'microservices', 'load balancer',
+            'here are', 'step 1', 'first, you', 'consider using', 'recommendation',
+            'suggested', 'implementation', 'design considerations', 'key components',
+            'system components', 'data flow', 'api design', 'scaling strategy'
+        ]
         
         for line in lines:
             line = line.strip()
             # Stop if we see solution keywords
-            if any(keyword in line.lower() for keyword in ['solution:', 'approach:', 'architecture:', 'components:', 'here\'s how', 'you could', 'one way']):
+            if any(keyword in line.lower() for keyword in solution_keywords):
+                break
+            # Skip lines that look like answers or solutions
+            if line.lower().startswith(('answer:', 'response:', 'design:', 'for this')):
+                break
+            # Skip lines with bullet points or numbered lists (often solutions)
+            if line.startswith(('•', '-', '*')) or (len(line) > 0 and line[0].isdigit() and '.' in line[:3]):
                 break
             if line:  # Keep non-empty lines
                 question_lines.append(line)
         
-        return '\n'.join(question_lines) if question_lines else result
+        # If we got a clean question, return it; otherwise return first paragraph only
+        clean_result = '\n'.join(question_lines)
+        if clean_result.strip():
+            return clean_result.strip()
+        else:
+            # Fallback: return first sentence/paragraph if filtering was too aggressive
+            first_paragraph = result.split('\n\n')[0].strip()
+            return first_paragraph if first_paragraph else result[:200]
     
     def evaluate_design_response(self, question: str, user_response: str, diagram_text: str = "") -> str:
         """AI evaluates the system design response"""
@@ -220,13 +241,15 @@ Be constructive but honest. Provide specific suggestions for improvement. Sound 
 
         return self.client.generate(prompt, self.system_prompt, temperature=0.3, timeout=150)
     
-    def generate_follow_up(self, original_question: str, user_response: str) -> str:
+    def generate_follow_up(self, original_question: str, user_response: str, diagram_description: str = "") -> str:
         """Generate intelligent follow-up questions"""
+        
+        diagram_context = f"\nDIAGRAM DESCRIPTION: {diagram_description}" if diagram_description else ""
         
         prompt = f"""Based on the candidate's system design response, generate 3-4 progressive follow-up questions.
 
 ORIGINAL QUESTION: {original_question}
-CANDIDATE'S RESPONSE: {user_response}
+CANDIDATE'S RESPONSE: {user_response}{diagram_context}
 
 Generate follow-ups that:
 1. Dig deeper into their design decisions

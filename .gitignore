@@ -8,6 +8,7 @@ build/
 develop-eggs/
 dist/
 downloads/
+react-app/node_modules/
 eggs/
 .eggs/
 lib/
@@ -35,9 +36,52 @@ ENV/
 .env.local
 .env.production
 
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+.pnpm-debug.log*
+
+# React build outputs
+react-app/build/
+react-app/dist/
+react-app/.parcel-cache/
+
+# Coverage directory used by tools like istanbul
+coverage/
+*.lcov
+
+# nyc test coverage
+.nyc_output
+
+# Dependencies
+.pnpm/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+
+# Runtime data
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# Optional npm cache directory
+.npm
+
+# Optional eslint cache
+.eslintcache
+
 # Streamlit
 .streamlit/
-*.log
 
 # IDE
 .vscode/
@@ -48,6 +92,20 @@ ENV/
 
 # OS
 .DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Session storage
+sessions/
+*.session
 .DS_Store?
 ._*
 .Spotlight-V100
