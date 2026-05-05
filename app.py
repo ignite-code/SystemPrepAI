@@ -8,6 +8,73 @@ import pandas as pd
 from ai_engine import SystemDesignInterviewer
 import os
 
+def save_current_session():
+    """Save the current interview session to history"""
+    if ('current_question_text' in st.session_state and 
+        'user_response' in st.session_state and 
+        st.session_state.get('user_response', '').strip()):
+        
+        # Create session data
+        session_data = {
+            'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            'question': st.session_state.current_question_text,
+            'response': st.session_state.user_response,
+            'evaluation': st.session_state.get('evaluation', ''),
+            'follow_ups': st.session_state.get('follow_ups', ''),
+            'diagram_description': st.session_state.get('diagram_description', ''),
+            'session_id': len(st.session_state.saved_sessions) + 1
+        }
+        
+        # Add to saved sessions
+        st.session_state.saved_sessions.append(session_data)
+        
+        return True
+    return False
+
+def display_saved_sessions():
+    """Display all saved interview sessions"""
+    if st.session_state.saved_sessions:
+        st.write(f"**📚 {len(st.session_state.saved_sessions)} Saved Session(s)**")
+        
+        for idx, session in enumerate(reversed(st.session_state.saved_sessions)):
+            with st.expander(f"Session {session['session_id']} - {session['timestamp']}", expanded=False):
+                st.markdown(f"**❓ Question:**")
+                st.info(session['question'])
+                
+                st.markdown(f"**✍️ Your Response:**")
+                st.write(session['response'][:300] + "..." if len(session['response']) > 300 else session['response'])
+                
+                if session['evaluation']:
+                    st.markdown(f"**🎯 AI Feedback:**")
+                    with st.container():
+                        st.markdown(session['evaluation'])
+                else:
+                    st.markdown(f"**🎯 AI Feedback:**")
+                    st.info("No feedback generated for this session")
+                
+                if session['follow_ups']:
+                    st.markdown(f"**❓ Follow-up Questions:**")
+                    with st.container():
+                        st.markdown(session['follow_ups'])
+                else:
+                    st.markdown(f"**❓ Follow-up Questions:**")
+                    st.info("No follow-up questions generated for this session")
+                
+                if session['diagram_description']:
+                    st.markdown(f"**📊 System Diagram Description:**")
+                    with st.container():
+                        st.info(session['diagram_description'])
+                else:
+                    st.markdown(f"**📊 System Diagram:**")
+                    st.info("No diagram description provided for this session")
+                
+                # Option to delete session
+                if st.button(f"🗑️ Delete", key=f"delete_{session['session_id']}"):
+                    st.session_state.saved_sessions = [s for s in st.session_state.saved_sessions if s['session_id'] != session['session_id']]
+                    st.rerun()
+    else:
+        st.info("No saved sessions yet. Complete an interview and save it!")
+
 def setup_page_config():
     """Configure Streamlit page settings"""
     st.set_page_config(
@@ -55,6 +122,18 @@ def display_ollama_status():
         if status['connected']:
             st.success(f"✅ Connected to Ollama")
             st.info(f"🎯 Model: {status['current_model']}")
+            
+            # Quick test button
+            if st.button("🧪 Test AI Response"):
+                with st.spinner("Testing AI..."):
+                    try:
+                        test_result = interviewer.client.generate("Say 'AI is working!' in one sentence.", timeout=30)
+                        if test_result and not test_result.startswith("Error"):
+                            st.success(f"✅ AI Test: {test_result}")
+                        else:
+                            st.error(f"❌ AI Test Failed: {test_result}")
+                    except Exception as e:
+                        st.error(f"❌ AI Test Error: {str(e)}")
         else:
             st.error("❌ Ollama Disconnected")
         
@@ -109,9 +188,12 @@ def main():
     - 📈 Learn through progressive follow-ups
     """)
     
-    # Initialize interviewer
+    # Initialize interviewer and saved sessions
     if 'interviewer' not in st.session_state:
         st.session_state.interviewer = SystemDesignInterviewer()
+    
+    if 'saved_sessions' not in st.session_state:
+        st.session_state.saved_sessions = []
     
     interviewer = st.session_state.interviewer
     
@@ -134,22 +216,27 @@ def main():
         
         time_limit = st.slider(
             "Time Limit (minutes):", 
-            min_value=30, 
-            max_value=120, 
-            value=45,
-            help="Typical interviews are 45-60 minutes"
+            min_value=0, 
+            max_value=60, 
+            value=30,
+            help="Set interview duration from 0 to 60 minutes"
         )
         
         if st.button("🚀 Start New Interview", type="primary"):
             st.session_state.interviewer = SystemDesignInterviewer()
             interviewer = st.session_state.interviewer
-            interviewer.interview_state['time_started'] = datetime.now()
+            # Don't start timer here - wait until question is generated
+            
+            # Clear previous session data
             if 'current_question_text' in st.session_state:
                 del st.session_state.current_question_text
             if 'evaluation' in st.session_state:
                 del st.session_state.evaluation
             if 'follow_ups' in st.session_state:
                 del st.session_state.follow_ups
+                
+            # Mark that interview has been started
+            st.session_state.interview_started = True
             st.rerun()
     
     # Display Ollama status in sidebar
@@ -162,10 +249,15 @@ def main():
         # Question Generation Section
         st.subheader("📋 Interview Question")
         
-        if st.button("📝 Generate New Question") or 'current_question_text' not in st.session_state:
+        # Only auto-generate if explicitly requested or if this is the first time
+        generate_question = st.button("📝 Generate New Question")
+        
+        if generate_question:
             with st.spinner(f"AI interviewer is preparing a {difficulty} level question..."):
                 question = interviewer.generate_interview_question(difficulty, domain)
                 st.session_state.current_question_text = question
+                # Start timer when question is generated
+                interviewer.interview_state['time_started'] = datetime.now()
         
         if 'current_question_text' in st.session_state:
             st.markdown("### 🎤 AI Interviewer Says:")
@@ -214,7 +306,7 @@ def main():
                     "Describe your system diagram:",
                     height=150,
                     placeholder="e.g., Load Balancer -> API Gateway -> Microservices -> Database Cluster with read replicas",
-                    key="diagram_desc"
+                    key="diagram_description"
                 )
                 
                 uploaded_diagram = st.file_uploader(
@@ -226,25 +318,35 @@ def main():
                     st.image(uploaded_diagram, caption="Your System Diagram", width=400)
             
             # Submit for evaluation
-            col1_btn, col2_btn = st.columns(2)
+            col1_btn, col2_btn, col3_btn = st.columns([2, 2, 1])
             
             with col1_btn:
                 if st.button("🎯 Get AI Feedback", type="primary", use_container_width=True):
                     if user_response and len(user_response.strip()) > 50:
                         with st.spinner("AI is carefully evaluating your design..."):
-                            evaluation = interviewer.evaluate_design_response(
-                                st.session_state.current_question_text,
-                                user_response,
-                                diagram_description
-                            )
-                            
-                            follow_ups = interviewer.generate_follow_up(
-                                st.session_state.current_question_text,
-                                user_response
-                            )
-                            
-                            st.session_state.evaluation = evaluation
-                            st.session_state.follow_ups = follow_ups
+                            try:
+                                # Get diagram description from session state
+                                diagram_desc = st.session_state.get('diagram_description', '')
+                                
+                                evaluation = interviewer.evaluate_design_response(
+                                    st.session_state.current_question_text,
+                                    user_response,
+                                    diagram_desc
+                                )
+                                
+                                if evaluation and not evaluation.startswith("Error"):
+                                    st.session_state.evaluation = evaluation
+                                else:
+                                    st.error(f"❌ AI feedback failed: {evaluation}")
+                                
+                                # Clear any previous follow-ups when getting fresh feedback
+                                if 'follow_ups' in st.session_state:
+                                    del st.session_state.follow_ups
+                                    
+                            except Exception as e:
+                                st.error(f"❌ Exception during AI feedback: {str(e)}")
+                                import traceback
+                                st.code(traceback.format_exc())
                     else:
                         st.error("Please provide a more detailed solution (at least 50 characters)")
             
@@ -259,6 +361,18 @@ def main():
                             st.session_state.follow_ups = follow_ups
                     else:
                         st.error("Please provide your solution first")
+            
+            with col3_btn:
+                if st.button("💾", use_container_width=True, help="Quick Save Current Session"):
+                    if save_current_session():
+                        st.success("✅ Saved!")
+                        st.rerun()
+                    else:
+                        st.error("❌ Complete response first!")
+        elif st.session_state.get('interview_started', False):
+            st.info("📝 Click '📝 Generate New Question' to get your interview question!")
+        else:
+            st.info("🚀 Click 'Start New Interview' in the sidebar to begin!")
     
     with col2:
         # Timer Display
@@ -270,7 +384,53 @@ def main():
             seconds = int(remaining % 60)
             
             if remaining > 0:
-                st.metric("⏰ Time Remaining", f"{minutes}:{seconds:02d}")
+                # Single dynamic timer display
+                col_timer, col_refresh = st.columns([3, 1])
+                with col_timer:
+                    # Only show the JavaScript countdown timer (remove duplicate Streamlit metric)
+                    import streamlit.components.v1 as components
+                    components.html(f"""
+                    <div style="display: flex; flex-direction: column; align-items: center; margin: 15px 0 10px 0; width: 100%; position: relative; top: -30px;">
+                        <div style="font-size: 16px; font-weight: bold; color: #666; margin-top: 8px; padding: 5px;">
+                            ⏰ Time Remaining
+                        </div>
+                        <div id="countdown-timer" style="font-size: 24px; font-weight: bold; color: #1f77b4; padding: 10px; border: 2px solid #1f77b4; border-radius: 8px; background-color: #f0f8ff; min-width: 120px; text-align: center;">
+                            {minutes}:{seconds:02d}
+                        </div>
+                    </div>
+                    <script>
+                        let timeRemaining = {int(remaining)};
+                        let timerDisplay = document.getElementById('countdown-timer');
+                        
+                        function updateCountdown() {{
+                            if (timeRemaining <= 0) {{
+                                timerDisplay.innerHTML = "⏰ Time's Up!";
+                                timerDisplay.style.color = "#ff4444";
+                                timerDisplay.style.borderColor = "#ff4444";
+                                return;
+                            }}
+                            
+                            let mins = Math.floor(timeRemaining / 60);
+                            let secs = timeRemaining % 60;
+                            
+                            timerDisplay.innerHTML = mins + ":" + (secs < 10 ? "0" + secs : secs);
+                            
+                            if (timeRemaining < 300) {{
+                                timerDisplay.style.color = "#ff6600";
+                                timerDisplay.style.borderColor = "#ff6600";
+                            }}
+                            
+                            timeRemaining--;
+                        }}
+                        
+                        setInterval(updateCountdown, 1000);
+                        updateCountdown();
+                    </script>
+                    """, height=80)
+                    
+                with col_refresh:
+                    if st.button("🔄", help="Refresh timer"):
+                        st.rerun()
                 
                 # Progress bar
                 progress = 1 - (remaining / (time_limit * 60))
@@ -278,9 +438,12 @@ def main():
                 
                 if remaining < 300:  # Less than 5 minutes
                     st.warning("⚠️ Less than 5 minutes left!")
+                    
             else:
                 st.error("⏰ Time's Up!")
                 st.balloons()
+        else:
+            st.info("⏰ Timer will start when you begin a new interview")
         
         # Interview Tips
         st.subheader("💡 Interview Tips")
@@ -371,22 +534,25 @@ def main():
                             st.info(additional_eval)
     
     # Interview History
-    with st.expander("📚 Interview Session History"):
-        if interviewer.interview_state['responses']:
-            for i, response in enumerate(interviewer.interview_state['responses']):
-                st.write(f"**Question {i+1}:** {response}")
-        else:
-            st.info("No responses yet. Complete your first question to build history!")
+    with st.expander("📚 Interview Session History", expanded=False):
+        # Save current session button
+        col1, col2 = st.columns([3, 1])
         
-        # Add current session to history
-        if 'current_question_text' in st.session_state and st.session_state.get('user_response'):
-            if st.button("💾 Save Current Session"):
-                interviewer.interview_state['responses'].append({
-                    'question': st.session_state.current_question_text,
-                    'response': st.session_state.user_response,
-                    'timestamp': datetime.now().isoformat()
-                })
-                st.success("Session saved!")
+        with col1:
+            st.markdown("**💾 Save Current Interview Session**")
+        
+        with col2:
+            if st.button("💾 Save Session", type="secondary"):
+                if save_current_session():
+                    st.success("✅ Session saved successfully!")
+                    st.rerun()  # Refresh to show new session immediately
+                else:
+                    st.error("❌ Please complete your response first!")
+        
+        st.markdown("---")
+        
+        # Display saved sessions
+        display_saved_sessions()
     
     # Footer
     st.markdown("---")

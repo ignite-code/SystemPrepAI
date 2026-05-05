@@ -12,7 +12,7 @@ class OllamaClient:
         self.model = model or os.getenv('OLLAMA_MODEL', 'llama3:8b')
         self.session = requests.Session()
     
-    def generate(self, prompt: str, system_prompt: str = "", temperature: float = 0.7) -> str:
+    def generate(self, prompt: str, system_prompt: str = "", temperature: float = 0.7, timeout: int = 120) -> str:
         """Generate response using Ollama API"""
         url = f"{self.host}/api/generate"
         
@@ -29,12 +29,16 @@ class OllamaClient:
         }
         
         try:
-            response = self.session.post(url, json=payload, timeout=60)
+            response = self.session.post(url, json=payload, timeout=timeout)
             response.raise_for_status()
             
             result = response.json()
             return result.get('response', '')
             
+        except requests.exceptions.Timeout:
+            return f"Request timed out after {timeout} seconds. Please try again or check your Ollama service."
+        except requests.exceptions.ConnectionError:
+            return "Cannot connect to Ollama. Please ensure Ollama service is running (ollama serve)."
         except requests.exceptions.RequestException as e:
             return f"Error connecting to Ollama: {str(e)}"
         except json.JSONDecodeError:
@@ -43,8 +47,8 @@ class OllamaClient:
     def check_connection(self) -> bool:
         """Check if Ollama is running and model is available"""
         try:
-            # Check if Ollama is running
-            response = self.session.get(f"{self.host}/api/tags", timeout=5)
+            # Check if Ollama is running with shorter timeout
+            response = self.session.get(f"{self.host}/api/tags", timeout=10)
             response.raise_for_status()
             
             # Check if our model is available
@@ -53,6 +57,14 @@ class OllamaClient:
             
             return any(self.model in name for name in model_names)
             
+        except:
+            return False
+    
+    def test_generation(self) -> bool:
+        """Quick test to see if model can generate responses"""
+        try:
+            test_response = self.generate("Say 'OK' if you can respond.", timeout=30)
+            return 'OK' in test_response or 'ok' in test_response.lower()
         except:
             return False
     
@@ -146,9 +158,34 @@ Present the question as a senior engineer would ask it, including:
 
 The difficulty level is {difficulty} and domain focus is {domain}.
 
-IMPORTANT: Generate ONLY the interviewer's question. Do NOT provide any answers, solutions, or sample responses. Stop after presenting the question and wait for the candidate to respond."""
+CRITICAL INSTRUCTIONS:
+- Generate ONLY the interviewer's question
+- Do NOT provide any answers, solutions, architecture diagrams, or sample responses
+- Do NOT include any implementation details or design suggestions
+- Do NOT mention specific technologies or approaches
+- Stop immediately after presenting the question
+- Wait for the candidate to provide their own solution
+
+Example format: "Design a [system] that can handle [scale] with [constraints]. What would be your approach?"
+
+Remember: You are the INTERVIEWER asking the question, NOT providing the solution."""
         
-        return self.client.generate(prompt, self.system_prompt)
+        result = self.client.generate(prompt, self.system_prompt)
+        
+        # Post-process to ensure only question is returned
+        # Remove any solution content that might have been generated
+        lines = result.split('\n')
+        question_lines = []
+        
+        for line in lines:
+            line = line.strip()
+            # Stop if we see solution keywords
+            if any(keyword in line.lower() for keyword in ['solution:', 'approach:', 'architecture:', 'components:', 'here\'s how', 'you could', 'one way']):
+                break
+            if line:  # Keep non-empty lines
+                question_lines.append(line)
+        
+        return '\n'.join(question_lines) if question_lines else result
     
     def evaluate_design_response(self, question: str, user_response: str, diagram_text: str = "") -> str:
         """AI evaluates the system design response"""
@@ -181,7 +218,7 @@ Please provide a comprehensive evaluation covering:
 
 Be constructive but honest. Provide specific suggestions for improvement. Sound like a senior engineer giving real feedback."""
 
-        return self.client.generate(prompt, self.system_prompt, temperature=0.3)
+        return self.client.generate(prompt, self.system_prompt, temperature=0.3, timeout=150)
     
     def generate_follow_up(self, original_question: str, user_response: str) -> str:
         """Generate intelligent follow-up questions"""
@@ -201,7 +238,8 @@ Make questions progressively more challenging. Start with clarifying questions, 
 
 Format as natural interview questions a senior engineer would ask."""
 
-        return self.client.generate(prompt, self.system_prompt, temperature=0.5)
+        # Use longer timeout for complex follow-up generation
+        return self.client.generate(prompt, self.system_prompt, temperature=0.5, timeout=180)
     
     def check_ollama_status(self) -> Dict:
         """Check Ollama connection and available models"""
