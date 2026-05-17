@@ -1,6 +1,7 @@
 import axios from "axios";
 
 const API_BASE_URL = "http://localhost:8000";
+const AI_REQUEST_TIMEOUT_MS = 180000;
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -14,7 +15,7 @@ export const apiService = {
   // Check if API is running
   async checkHealth() {
     try {
-      const response = await api.get("/api/health");
+      const response = await api.get("/api/status");
       return response.data;
     } catch (error) {
       throw new Error(`Health check failed: ${error.message}`);
@@ -37,28 +38,46 @@ export const apiService = {
   // Get AI evaluation of the response
   async evaluateResponse(question, response, diagram_description = "") {
     try {
-      const response_data = await api.post("/api/evaluate", {
-        question,
-        response,
-        diagram_description,
-      });
+      const response_data = await api.post(
+        "/api/evaluate",
+        {
+          question,
+          response,
+          diagram_description,
+        },
+        {
+          timeout: AI_REQUEST_TIMEOUT_MS,
+        },
+      );
       return response_data.data;
     } catch (error) {
-      throw new Error(`Failed to evaluate response: ${error.message}`);
+      const details = error.response?.data?.detail;
+      throw new Error(
+        `Failed to evaluate response: ${details || error.message}`,
+      );
     }
   },
 
   // Get follow-up questions
   async getFollowUpQuestions(question, response, diagram_description = "") {
     try {
-      const response_data = await api.post("/api/follow-up", {
-        question,
-        response,
-        diagram_description,
-      });
+      const response_data = await api.post(
+        "/api/follow-up",
+        {
+          question,
+          response,
+          diagram_description,
+        },
+        {
+          timeout: AI_REQUEST_TIMEOUT_MS,
+        },
+      );
       return response_data.data;
     } catch (error) {
-      throw new Error(`Failed to get follow-up questions: ${error.message}`);
+      const details = error.response?.data?.detail;
+      throw new Error(
+        `Failed to get follow-up questions: ${details || error.message}`,
+      );
     }
   },
 

@@ -1,6 +1,7 @@
 import requests
 import json
 import os
+import re
 from typing import Dict, List, Optional
 from dotenv import load_dotenv
 
@@ -143,6 +144,97 @@ When evaluating responses, consider:
                 "Design a recommendation system for e-commerce"
             ]
         }
+
+    def _normalize_evaluation_scores(self, evaluation: str) -> str:
+        """Ensure score placeholders are replaced with real numeric values."""
+        if not evaluation:
+            return evaluation
+
+        default_score = 6
+
+        # First pass: replace common placeholder tokens with a safe numeric default.
+        evaluation = re.sub(
+            r"(\*\*[^*]+\*\*:\s*)(?:\[(?:NUMBER|SCORE)\]|X|x|number|NUMBER)(/10)",
+            rf"\g<1>{default_score}\2",
+            evaluation,
+            flags=re.IGNORECASE,
+        )
+
+        # Extract per-category scores and compute an overall score fallback.
+        detailed_scores = [
+            int(match)
+            for match in re.findall(r"\*\*[^*]+\*\*:\s*(\d{1,2})/10", evaluation)
+            if 0 <= int(match) <= 10
+        ]
+
+        computed_overall = None
+        if detailed_scores:
+            computed_overall = round(sum(detailed_scores) / len(detailed_scores))
+        else:
+            computed_overall = default_score
+
+        # Replace any remaining detailed placeholders with the computed score.
+        evaluation = re.sub(
+            r"(\*\*[^*]+\*\*:\s*)(?:\[(?:NUMBER|SCORE)\]|X|x|number|NUMBER)(/10)",
+            rf"\g<1>{computed_overall}\2",
+            evaluation,
+            flags=re.IGNORECASE,
+        )
+
+        # Recompute scores again in case replacements happened above.
+        detailed_scores = [
+            int(match)
+            for match in re.findall(r"\*\*[^*]+\*\*:\s*(\d{1,2})/10", evaluation)
+            if 0 <= int(match) <= 10
+        ]
+
+        if detailed_scores:
+            computed_overall = round(sum(detailed_scores) / len(detailed_scores))
+
+        if computed_overall is not None:
+            if re.search(r"Overall Score:\s*\d{1,2}/10", evaluation, re.IGNORECASE):
+                evaluation = re.sub(
+                    r"(Overall Score:\s*)\d{1,2}(/10)",
+                    rf"\g<1>{computed_overall}\2",
+                    evaluation,
+                    flags=re.IGNORECASE,
+                    count=1,
+                )
+            elif re.search(r"Overall Score:\s*X/10", evaluation, re.IGNORECASE):
+                evaluation = re.sub(
+                    r"(Overall Score:\s*)X(/10)",
+                    rf"\g<1>{computed_overall}\2",
+                    evaluation,
+                    flags=re.IGNORECASE,
+                    count=1,
+                )
+            elif re.search(r"Overall Score:\s*\[(?:NUMBER|SCORE)\]/10", evaluation, re.IGNORECASE):
+                evaluation = re.sub(
+                    r"(Overall Score:\s*)\[(?:NUMBER|SCORE)\](/10)",
+                    rf"\g<1>{computed_overall}\2",
+                    evaluation,
+                    flags=re.IGNORECASE,
+                    count=1,
+                )
+            elif re.search(r"Overall Score:\s*(?:number|NUMBER)/10", evaluation, re.IGNORECASE):
+                evaluation = re.sub(
+                    r"(Overall Score:\s*)(?:number|NUMBER)(/10)",
+                    rf"\g<1>{computed_overall}\2",
+                    evaluation,
+                    flags=re.IGNORECASE,
+                    count=1,
+                )
+
+        # Final guard: if overall still has a placeholder token, force replace it.
+        evaluation = re.sub(
+            r"(Overall Score:\s*)(?:\[(?:NUMBER|SCORE)\]|X|x|number|NUMBER)(/10)",
+            rf"\g<1>{computed_overall}\2",
+            evaluation,
+            flags=re.IGNORECASE,
+            count=1,
+        )
+
+        return evaluation
     
     def generate_interview_question(self, difficulty: str = "intermediate", domain: str = "general") -> str:
         """Generate contextual system design question"""
@@ -210,7 +302,7 @@ Remember: You are the INTERVIEWER asking the question, NOT providing the solutio
     
     def evaluate_design_response(self, question: str, user_response: str, diagram_text: str = "") -> str:
         """AI evaluates the system design response"""
-        
+
         prompt = f"""You are evaluating a system design interview response. 
 
 INTERVIEW QUESTION:
@@ -222,24 +314,33 @@ CANDIDATE'S RESPONSE:
 DIAGRAM DESCRIPTION (if provided):
 {diagram_text}
 
-Please provide a comprehensive evaluation covering:
+Please provide a comprehensive evaluation in this EXACT format (replace every placeholder with an actual integer from 1 to 10):
 
-1. OVERALL SCORE (1-10 scale)
-2. DETAILED BREAKDOWN:
-   - Requirements Gathering (1-10): Did they clarify requirements?
-   - High-Level Architecture (1-10): Clear system components and data flow?
-   - Detailed Design (1-10): Database schema, APIs, technology choices?
-   - Scalability (1-10): How well does it handle growth?
-   - Reliability (1-10): Failure scenarios, monitoring, redundancy?
+# 🎯 Overall Score: [NUMBER]/10
 
-3. STRENGTHS: What they did exceptionally well
-4. AREAS FOR IMPROVEMENT: Specific gaps to address
-5. TECHNICAL DEPTH: Assessment of their technical knowledge
-6. NEXT STEPS: What to explore deeper
+## 📊 Detailed Assessment:
+- **Requirements Gathering**: [NUMBER]/10 
+- **High-Level Architecture**: [NUMBER]/10 
+- **Detailed Design**: [NUMBER]/10 
+- **Scalability**: [NUMBER]/10 
+- **Reliability**: [NUMBER]/10      
+
+## ✅ Strengths:
+- List what they did exceptionally well
+
+## 🔧 Areas for Improvement:
+- Specific gaps to address
+
+## 🎯 Technical Depth:
+Assessment of their technical knowledge
+
+## 📈 Next Steps:
+What to explore deeper
 
 Be constructive but honest. Provide specific suggestions for improvement. Sound like a senior engineer giving real feedback."""
 
-        return self.client.generate(prompt, self.system_prompt, temperature=0.3, timeout=150)
+        evaluation = self.client.generate(prompt, self.system_prompt, temperature=0.3, timeout=150)
+        return self._normalize_evaluation_scores(evaluation)
     
     def generate_follow_up(self, original_question: str, user_response: str, diagram_description: str = "") -> str:
         """Generate intelligent follow-up questions"""
